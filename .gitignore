@@ -1,0 +1,9 @@
+.env
+*.db
+__pycache__/
+*.pyc
+.claude/
+relevante_stillinger.csv
+/topp_kompetanser.png
+/topp_teknologier.png
+sync.log

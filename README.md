@@ -1,0 +1,84 @@
+# nav-feed-tracker
+
+Henter stillingsannonser fra Navs åpne stillingsfeed (`pam-stilling-feed`), beholder de som passer yrkeskodene (STYRK-08) og stedene i `filter.json`, og teller hvilke ESCO-kompetanser og teknologier (ordlisten i `teknologi.py`) som går igjen i dem.
+
+Hver kjøring fortsetter fra et bokmerke i en lokal SQLite-database, så bare nye endringer hentes. Stengte annonser, annonser med utgått frist og annonser som ikke lenger passer filteret slettes. Resultatet skrives til `relevante_stillinger.csv` (med yrkesnavn fra SSBs STYRK-08-katalog og klikkbare annonse-lenker i Excel/LibreOffice) og to stolpediagrammer, `topp_kompetanser.png` (ESCO) og `topp_teknologier.png`.
+
+![Topp teknologier blant relevante stillinger](docs/topp_teknologier.png)
+
+## Oppsett
+
+```bash
+git clone git@github.com:runebalstad/nav-feed-tracker.git
+cd nav-feed-tracker
+pip install -r requirements.txt
+```
+
+### API-token
+Uten token i `.env` henter skriptet Navs offentlige test-token, som holder til å prøve det ut (se [dokumentasjonen til pam-stilling-feed](https://navikt.github.io/pam-stilling-feed/)). For daglig bruk ber du Nav om et personlig token:
+
+1. Send en e-post til `nav.team.arbeidsplassen@nav.no`, for eksempel slik:
+
+> **Emne:** Forespørsel om privat API-token til pam-stilling-feed
+>
+> Hei,
+>
+> Jeg ønsker å registrere meg som konsument og be om et privat API-token for bruk mot `pam-stilling-feed`. Jeg bekrefter herved skriftlig at jeg har lest og godtar bruksvilkårene for tjenesten.
+>
+> * **Identifikator / prosjekt:** nav-feed-tracker (personlig analyseprosjekt)
+> * **Kontaktperson:** [Ditt fulle navn]
+> * **Kontakt-e-post:** [Din e-postadresse]
+> * **Kontakttelefon:** [Ditt telefonnummer]
+> * **Bruksmønster:** Kjører inkrementell synkronisering én gang i døgnet via `next_url` og sletter utløpte/inaktive annonser fortløpende i tråd med vilkårene.
+>
+> På forhånd takk for hjelpen!
+>
+> Vennlig hilsen  
+> [Ditt navn]
+
+2. Kopier `.env.example` til `.env` og lim inn tokenet du får tilbake:
+```bash
+cp .env.example .env
+```
+```env
+NAV_API_TOKEN=lim_inn_tokenet_du_fikk_fra_nav_her
+```
+
+## Bruk
+Enklest er den interaktive menyen. Den søker yrkesnavn fra `styrk08.csv` slik at du slipper å slå opp kodene, og kommunene i forhandsfilteret settes automatisk etter fylkesvalget:
+```bash
+python filter.py
+```
+Det går også an å redigere `filter.json` for hånd (alle STYRK-08-kodene står i `styrk08.csv`). Uansett metode kjører du så:
+```bash
+python main.py                        # inkrementell sync, maks 15 sider per kjøring
+python main.py --maks-sider 5         # begrens antall sider
+python main.py --alle-sider           # les hele feeden i én kjøring
+python main.py --dager-tilbake 7      # ved første kjøring: bare endringer siste 7 dager
+```
+
+For daglig kjøring holder én cron-linje:
+```cron
+30 6 * * *  cd /sti/til/nav-feed-tracker && /usr/bin/python3 main.py >> sync.log 2>&1
+```
+
+Testene kjøres med `python -m unittest`.
+
+## Varsler
+Nye treff siden forrige kjøring kan meldes på Discord, Slack eller e-post. Kanalene slås på ved å fylle ut felt i `.env` (tomt felt = av):
+
+```env
+DISCORD_WEBHOOK_URL=
+SLACK_WEBHOOK_URL=
+
+SMTP_VERT=smtp.gmail.com
+SMTP_PORT=587
+EPOST_BRUKER=din.epost@gmail.com
+EPOST_PASSORD=app-passord-fra-google
+EPOST_TIL=din.epost@gmail.com
+```
+
+For Gmail må `EPOST_PASSORD` være et app-passord fra Google (myaccount.google.com/apppasswords). Ved første kjøring med `--dager-tilbake` varsles det ikke – da er alle treff «nye».
+
+## Data og lisens
+Koden er MIT-lisensiert. Stillingsdataene kommer fra [Nav Arbeidsplassen (pam-stilling-feed)](https://navikt.github.io/pam-stilling-feed/) under Norsk lisens for offentlige data (NLOD), og yrkesklassifiseringen fra [SSB STYRK-08](https://www.ssb.no/klassifikasjoner/6).

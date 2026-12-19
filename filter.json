@@ -1,0 +1,26 @@
+{
+  "styrk_koder": [
+    "3511", "3512", "3513", "3514",
+    "2522", "3522",
+    "2523", "2529", "2511",
+    "2512", "2513", "2514", "2519"
+  ],
+  "steder": [
+    "Møre og Romsdal",
+    "Trøndelag"
+  ],
+  "forhandsfilter_kommuner": [
+    "ålesund", "molde", "kristiansund", "sunndal", "surnadal", "tingvoll",
+    "rauma", "vestnes", "aukra", "averøy", "gjemnes", "hareid", "herøy",
+    "hustadvika", "ørsta", "volda", "ulstein", "sande", "sykkylven", "stranda",
+    "smøla", "aure", "heim", "hitra", "frøya", "orkland", "skaun",
+    "melhus", "midtre gauldal", "oppdal", "rennebu", "røros", "holtålen",
+    "selbu", "tydal", "malvik", "stjørdal", "meråker", "frosta",
+    "levanger", "verdal", "inderøy", "steinkjer", "snåsa", "lierne",
+    "røyrvik", "namsskogan", "grong", "høylandet", "overhalla",
+    "namsos", "flatanger", "nærøysund", "leka", "indre fosen",
+    "ørland", "åfjord", "osen", "trondheim", "vanylven", "fjord"
+  ],
+  "inkluder_hjemmekontor": true,
+  "nokkelord": []
+}
