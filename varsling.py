@@ -1,11 +1,34 @@
-"""Varsler om nye treff. Kanalene slås på ved å fylle ut .env; tomt = av."""
+"""Varsler om nye treff og frister som utløper. Kanalene slås på ved å fylle ut .env; tomt = av."""
 import json
 import os
+import re
 import smtplib
 import ssl
+from datetime import date, timedelta
 from email.message import EmailMessage
 
 import requests
+
+ISO_DATO = re.compile(r"^(\d{4}-\d{2}-\d{2})")
+
+
+def frist_dato(soknadsfrist):
+    """ISO-datoen i fristfeltet ('2026-01-15' eller '2026-01-15T23:59'), eller None for fritekst ('15. januar', 'Snarest')."""
+    treff = ISO_DATO.match((soknadsfrist or "").strip())
+    if not treff:
+        return None
+    try:
+        return date.fromisoformat(treff.group(1))
+    except ValueError:
+        return None
+
+
+def har_kanal():
+    """Sann når minst én varslingskanal er satt opp i .env."""
+    epost_satt = bool(os.getenv("SMTP_VERT", "").strip() and os.getenv("EPOST_TIL", "").strip())
+    return bool(os.getenv("DISCORD_WEBHOOK_URL", "").strip()
+                or os.getenv("SLACK_WEBHOOK_URL", "").strip()
+                or epost_satt)
 
 
 def bygg_tekst(rader):
@@ -36,7 +59,7 @@ def send_webhook(tekst):
         print(f"Varsel sendt til {navn.replace('_WEBHOOK_URL', '').lower()}.")
 
 
-def send_epost(tekst, antall):
+def send_epost(tekst, emne):
     vert = os.getenv("SMTP_VERT", "").strip()
     bruker = os.getenv("EPOST_BRUKER", "").strip()
     passord = os.getenv("EPOST_PASSORD", "").strip()
@@ -44,7 +67,7 @@ def send_epost(tekst, antall):
     if not (vert and bruker and passord and mottaker):
         return
     msg = EmailMessage()
-    msg["Subject"] = f"nav-feed-tracker: {antall} nye stillinger"
+    msg["Subject"] = emne
     msg["From"] = bruker
     msg["To"] = mottaker
     msg.set_content(tekst)
@@ -72,6 +95,47 @@ def varsle(conn, nye_uuider):
     except Exception as feil:
         print(f"Webhook-varsel feilet: {feil}")
     try:
-        send_epost(tekst, len(rader))
+        send_epost(tekst, f"nav-feed-tracker: {len(rader)} nye stillinger")
     except Exception as feil:
         print(f"E-postvarsel feilet: {feil}")
+
+
+def frister_for_varsling(conn, dager, idag=None):
+    """Annonser hvis frist utløper i løpet av `dager` dager og som ikke er varslet for denne fristen før.
+
+    Hver rad er (uuid, frist, tittel, arbeidsgiver, sted, lenke, teknologier).
+    """
+    idag = idag or date.today()
+    grense = idag + timedelta(days=dager)
+    varslet = {(r[0], r[1]) for r in conn.execute("SELECT uuid, frist FROM frist_varsler")}
+    ut = []
+    for rad in conn.execute("SELECT uuid, soknadsfrist, tittel, arbeidsgiver, sted, lenke, funnet_teknologi FROM stillinger"):
+        dato = frist_dato(rad[1])
+        if dato and idag <= dato <= grense and (rad[0], rad[1]) not in varslet:
+            ut.append(tuple(rad))
+    return ut
+
+
+def varsle_frist(conn, dager):
+    """Varsler én gang per annonse og frist om at søknadsfristen utløper innen `dager` dager."""
+    if not har_kanal():
+        return
+    conn.execute("CREATE TABLE IF NOT EXISTS frist_varsler (uuid TEXT, frist TEXT, PRIMARY KEY (uuid, frist))")
+    treff = frister_for_varsling(conn, dager)
+    if not treff:
+        return
+    rader = [(tittel, arbeidsgiver, sted, frist, lenke, teknologier)
+             for _, frist, tittel, arbeidsgiver, sted, lenke, teknologier in treff]
+    flertall = "er" if len(rader) > 1 else ""
+    tekst = f"{len(rader)} søknadsfrist{flertall} utløper innen {dager} dager:\n\n" + bygg_tekst(rader)
+    try:
+        send_webhook(tekst)
+    except Exception as feil:
+        print(f"Fristvarsel til webhook feilet: {feil}")
+    try:
+        send_epost(tekst, f"nav-feed-tracker: {len(rader)} frister utløper snart")
+    except Exception as feil:
+        print(f"Fristvarsel på e-post feilet: {feil}")
+    conn.executemany("INSERT OR REPLACE INTO frist_varsler (uuid, frist) VALUES (?, ?)",
+                     [(rad[0], rad[1]) for rad in treff])
+    conn.commit()

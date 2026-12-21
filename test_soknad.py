@@ -1,19 +1,24 @@
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import main
 import soknad
 from soknad import (
     lag_prompt,
     lag_soknadstekst,
     lagre_kladd,
     les_bakgrunn,
+    oppsett_database,
     rensk_emnelinje,
     send_epost,
+    sett_status,
     velg_stillinger,
+    vis_status,
 )
 
 STILLING = {
@@ -185,6 +190,58 @@ class TestLesBakgrunn(unittest.TestCase):
             fil = Path(tmp) / "b.txt"
             fil.write_text("  10 år med Python.  ", encoding="utf-8")
             self.assertEqual(les_bakgrunn(fil), "10 år med Python.")
+
+
+class TestStatus(unittest.TestCase):
+    def test_gamle_rader_faar_status_sendt_eller_kladd(self):
+        with tempfile.TemporaryDirectory() as mappe:
+            with mock.patch.object(main, "DB_FIL", os.path.join(mappe, "t.db")):
+                conn = sqlite3.connect(main.DB_FIL)
+                conn.execute("CREATE TABLE soknader (uuid TEXT PRIMARY KEY, emne TEXT, fil TEXT, sendt_til TEXT, tidspunkt TEXT)")
+                conn.execute("INSERT INTO soknader VALUES ('a', 'Emne', 'fil', 'meg@x.no', '2026-01-01T00:00:00')")
+                conn.execute("INSERT INTO soknader VALUES ('b', 'Emne', 'fil', '', '2026-01-02T00:00:00')")
+                conn.commit()
+                conn.close()
+                conn = oppsett_database()
+                statuser = dict(conn.execute("SELECT uuid, status FROM soknader"))
+                conn.close()
+        self.assertEqual(statuser, {"a": "sendt", "b": "kladd"})
+
+    def test_sett_status_oppdaterer(self):
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE soknader (uuid TEXT PRIMARY KEY, emne TEXT, fil TEXT, sendt_til TEXT, tidspunkt TEXT, status TEXT)")
+        conn.execute("INSERT INTO soknader (uuid, status) VALUES ('abc', 'sendt')")
+        sett_status(conn, "abc", "intervju")
+        status = conn.execute("SELECT status FROM soknader WHERE uuid = 'abc'").fetchone()[0]
+        self.assertEqual(status, "intervju")
+
+    def test_ugyldig_status_stopper(self):
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE soknader (uuid TEXT PRIMARY KEY, status TEXT)")
+        conn.execute("INSERT INTO soknader (uuid, status) VALUES ('abc', 'sendt')")
+        with self.assertRaises(SystemExit):
+            sett_status(conn, "abc", "trivelig")
+
+    def test_ukjent_uuid_stopper(self):
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE soknader (uuid TEXT PRIMARY KEY, status TEXT)")
+        with self.assertRaises(SystemExit):
+            sett_status(conn, "finnes-ikke", "sendt")
+
+    def test_vis_status_merker_gamle_sendte(self):
+        import contextlib, io
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE stillinger (uuid TEXT PRIMARY KEY, tittel TEXT)")
+        conn.execute("CREATE TABLE soknader (uuid TEXT PRIMARY KEY, emne TEXT, fil TEXT, sendt_til TEXT, tidspunkt TEXT, status TEXT)")
+        conn.execute("INSERT INTO stillinger VALUES ('gammel', 'Gammel stilling')")
+        conn.execute("INSERT INTO soknader VALUES ('gammel', 'Emne', 'soknader/fil.txt', 'meg@x.no', '2020-01-01T00:00:00', 'sendt')")
+        conn.execute("INSERT INTO soknader VALUES ('fersk', 'Emne', 'soknader/fil2.txt', 'meg@x.no', '2099-01-01T00:00:00', 'sendt')")
+        utskrift = io.StringIO()
+        with contextlib.redirect_stdout(utskrift):
+            vis_status(conn)
+        ut = utskrift.getvalue()
+        self.assertIn("følg opp", ut)
+        self.assertIn("Gammel stilling", ut)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@ Bruk:
   python soknad.py --antall 3      # tre stk
   python soknad.py --uuid <id>     # én bestemt stilling (også en som er sendt før)
   python soknad.py --lagre-kun     # bare lagre kladd, ingen e-post sendes
+  python soknad.py --status        # vis alle søknader med status og oppfølgingsmerker
+  python soknad.py --sett-status <uuid> intervju   # oppdater statusen
 
 Valgfritt: legg din bakgrunn i `bakgrunn.txt`, så bruker Claude den i stedet
 for å etterlate tomme plassholdere.
@@ -21,7 +23,7 @@ import os
 import smtplib
 import ssl
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -36,6 +38,8 @@ KLADDE_MAPPE = Path("soknader")
 BAKGRUNN_FIL = Path("bakgrunn.txt")
 ANTALL_ORD = (150, 250)
 CLAUDE_URL = "https://api.anthropic.com/v1/messages"
+GYLDIGE_STATUSER = ("kladd", "sendt", "intervju", "avslag")
+OPPFOLGING_ETTER_DAGER = 14
 
 
 def les_bakgrunn(fil=None):
@@ -187,19 +191,52 @@ def lag_soknader(conn, antall=1, uuid=None, lagre_kun=False, til=None):
                 print(f"E-post feilet (kladden er lagret): {feil}")
 
         conn.execute(
-            "INSERT OR REPLACE INTO soknader (uuid, emne, fil, sendt_til, tidspunkt) VALUES (?, ?, ?, ?, ?)",
-            (stilling["uuid"], emne, fil, sendt_til, datetime.now().isoformat(timespec="seconds")),
+            "INSERT OR REPLACE INTO soknader (uuid, emne, fil, sendt_til, tidspunkt, status) VALUES (?, ?, ?, ?, ?, ?)",
+            (stilling["uuid"], emne, fil, sendt_til, datetime.now().isoformat(timespec="seconds"), "sendt" if sendt_til else "kladd"),
         )
         conn.commit()
 
 
+def vis_status(conn):
+    """Viser alle søknader med status; sendte som har vært ute i over to uker merkes for oppfølging."""
+    rader = conn.execute(
+        "SELECT s.tidspunkt, s.status, COALESCE(st.tittel, s.emne), s.fil FROM soknader s "
+        "LEFT JOIN stillinger st ON st.uuid = s.uuid ORDER BY s.tidspunkt DESC"
+    ).fetchall()
+    if not rader:
+        print("Ingen søknader lagret ennå – kjør python soknad.py for å lage den første.")
+        return
+    grense = (datetime.now() - timedelta(days=OPPFOLGING_ETTER_DAGER)).isoformat(timespec="seconds")
+    for tidspunkt, status, tittel, fil in rader:
+        merk = f" – følg opp, ingen svar på over {OPPFOLGING_ETTER_DAGER} dager" if status == "sendt" and (tidspunkt or "") < grense else ""
+        print(f"{tidspunkt}  [{status or 'kladd'}]  {tittel}")
+        print(f"            {fil}{merk}")
+
+
+def sett_status(conn, uuid, status):
+    """Oppdaterer statusen på én søknad (kladd, sendt, intervju eller avslag)."""
+    if status not in GYLDIGE_STATUSER:
+        raise SystemExit(f"Feil: status må være én av: {', '.join(GYLDIGE_STATUSER)}.")
+    if conn.execute("SELECT 1 FROM soknader WHERE uuid = ?", (uuid,)).fetchone() is None:
+        raise SystemExit(f"Feil: fant ingen søknad med uuid {uuid}.")
+    conn.execute("UPDATE soknader SET status = ? WHERE uuid = ?", (status, uuid))
+    conn.commit()
+    print(f"Status for {uuid[:8]} satt til '{status}'.")
+
+
 def oppsett_database():
-    """Gjenbruker hoveddatabasen og legger til søknadstabellen om den mangler."""
+    """Gjenbruker hoveddatabasen og legger til søknadstabellen (med status) om den mangler."""
     conn = sett_opp_database()
     conn.execute(
         "CREATE TABLE IF NOT EXISTS soknader ("
-        "uuid TEXT PRIMARY KEY, emne TEXT, fil TEXT, sendt_til TEXT, tidspunkt TEXT)"
+        "uuid TEXT PRIMARY KEY, emne TEXT, fil TEXT, sendt_til TEXT, tidspunkt TEXT, status TEXT DEFAULT 'kladd')"
     )
+    kolonner = {kol[1] for kol in conn.execute("PRAGMA table_info(soknader)")}
+    if "status" not in kolonner:
+        conn.execute("ALTER TABLE soknader ADD COLUMN status TEXT")
+        # Gammel data: det som gikk ut med e-post er 'sendt', resten er 'kladd'.
+        conn.execute("UPDATE soknader SET status = CASE WHEN sendt_til IS NOT NULL AND sendt_til != '' THEN 'sendt' ELSE 'kladd' END "
+                     "WHERE status IS NULL OR status = ''")
     conn.commit()
     return conn
 
@@ -210,6 +247,9 @@ def les_argumenter():
     parser.add_argument("--antall", type=int, default=1, metavar="N", help="antall søknader per kjøring (1 som standard)")
     parser.add_argument("--lagre-kun", action="store_true", help="lagre kladder uten å sende e-post")
     parser.add_argument("--til", metavar="EP", help="mottaker (overstyrer SOKNAD_TIL; som standard deg selv)")
+    parser.add_argument("--status", action="store_true", help="vis alle søknader med status og oppfølgingsmerker")
+    parser.add_argument("--sett-status", nargs=2, metavar=("UUID", "STATUS"),
+                        help=f"oppdater status på én søknad ({', '.join(GYLDIGE_STATUSER)})")
     return parser.parse_args()
 
 
@@ -217,6 +257,11 @@ if __name__ == "__main__":
     args = les_argumenter()
     db = oppsett_database()
     try:
-        lag_soknader(db, antall=args.antall, uuid=args.uuid, lagre_kun=args.lagre_kun, til=args.til)
+        if args.status:
+            vis_status(db)
+        elif args.sett_status:
+            sett_status(db, args.sett_status[0], args.sett_status[1])
+        else:
+            lag_soknader(db, antall=args.antall, uuid=args.uuid, lagre_kun=args.lagre_kun, til=args.til)
     finally:
         db.close()

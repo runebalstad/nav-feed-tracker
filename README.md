@@ -2,7 +2,9 @@
 
 Henter stillingsannonser fra Navs åpne stillingsfeed (`pam-stilling-feed`), beholder de som passer yrkeskodene (STYRK-08) og stedene i `filter.json`, og teller hvilke ESCO-kompetanser og teknologier (ordlisten i `teknologi.py`) som går igjen i dem.
 
-Hver kjøring fortsetter fra et bokmerke i en lokal SQLite-database, så bare nye endringer hentes. Stengte annonser, annonser med utgått frist og annonser som ikke lenger passer filteret slettes. Resultatet skrives til `relevante_stillinger.csv` (med yrkesnavn fra SSBs STYRK-08-katalog og klikkbare annonse-lenker i Excel/LibreOffice) og to stolpediagrammer, `topp_kompetanser.png` (ESCO) og `topp_teknologier.png`.
+Hver kjøring fortsetter fra et bokmerke i en lokal SQLite-database, så bare nye endringer hentes. Stengte annonser, annonser med utgått frist og annonser som ikke lenger passer filteret slettes. Resultatet skrives til `relevante_stillinger.csv` (sortert etter poengsum, med yrkesnavn fra SSBs STYRK-08-katalog og klikkbare annonse-lenker i Excel/LibreOffice), en samlet `rapport.html` og fire diagrammer: `topp_kompetanser.png` (ESCO), `topp_teknologier.png`, `topp_arbeidsgivere.png` og `trend.png` (utvikling over tid, fra og med andre dags kjøring). Soknadsfristene med ISO-dato legges også i kalenderfilen `frister.ics`.
+
+Annonser får en poengsum i CSV-en og rapporten: hvert nøkkelord fra `filter.json` teller 3, hver ordliste-teknologi 2 og hver ESCO-kompetanse 1 poeng.
 
 ![Topp teknologier blant relevante stillinger](docs/topp_teknologier.png)
 
@@ -55,6 +57,7 @@ python main.py                        # inkrementell sync, maks 15 sider per kj�
 python main.py --maks-sider 5         # begrens antall sider
 python main.py --alle-sider           # les hele feeden i én kjøring
 python main.py --dager-tilbake 7      # ved første kjøring: bare endringer siste 7 dager
+python main.py --liste                # vis aktuelle annonser i terminalen, tidligste frist først
 ```
 
 For daglig kjøring holder én cron-linje:
@@ -62,7 +65,7 @@ For daglig kjøring holder én cron-linje:
 30 6 * * *  cd /sti/til/nav-feed-tracker && /usr/bin/python3 main.py >> sync.log 2>&1
 ```
 
-Testene kjøres med `python -m unittest`.
+Testene kjøres med `python -m unittest`, og kjøres automatisk ved push og pull request via GitHub Actions (`.github/workflows/test.yml`).
 
 ## Varsler
 Nye treff siden forrige kjøring kan meldes på Discord, Slack eller e-post. Kanalene slås på ved å fylle ut felt i `.env` (tomt felt = av):
@@ -71,6 +74,9 @@ Nye treff siden forrige kjøring kan meldes på Discord, Slack eller e-post. Kan
 DISCORD_WEBHOOK_URL=
 SLACK_WEBHOOK_URL=
 
+# Varsle når en frist utløper innen så mange dager (tomt eller 0 = av)
+FRIST_DAGER=3
+
 SMTP_VERT=smtp.gmail.com
 SMTP_PORT=587
 EPOST_BRUKER=din.epost@gmail.com
@@ -78,7 +84,7 @@ EPOST_PASSORD=app-passord-fra-google
 EPOST_TIL=din.epost@gmail.com
 ```
 
-For Gmail må `EPOST_PASSORD` være et app-passord fra Google (myaccount.google.com/apppasswords). Ved første kjøring med `--dager-tilbake` varsles det ikke – da er alle treff «nye».
+For Gmail må `EPOST_PASSORD` være et app-passord fra Google (myaccount.google.com/apppasswords). Ved første kjøring med `--dager-tilbake` varsles det ikke – da er alle treff «nye». Fristvarslerne går én gang per annonse og frist, så de ikke gjentas hver dag.
 
 ## Søknader (`soknad.py`)
 
@@ -98,9 +104,11 @@ python soknad.py                  # én søknad, nyeste usendte stilling først
 python soknad.py --antall 3      # tre stk
 python soknad.py --uuid <id>     # én bestemt stilling
 python soknad.py --lagre-kun     # bare kladd, ingen e-post sendes
+python soknad.py --status        # vis alle søknader med status
+python soknad.py --sett-status <uuid> intervju   # oppdater status (kladd, sendt, intervju, avslag)
 ```
 
-Kladdene havner i `soknader/` (datert fil per stilling), og hver søknad logges i en `soknader`-tabell i databasen så den ikke sendes på nytt. E-posten går alltid til deg selv – du leser den gjennom og videresender selv til arbeidsgiveren.
+Kladdene havner i `soknader/` (datert fil per stilling), og hver søknad logges i en `soknader`-tabell i databasen så den ikke sendes på nytt. Nyere søknader får status `kladd` eller `sendt` automatisk; med `--sett-status` merker du intervju og avslag selv. `--status` viser listen og påpeker sendte søknader som har vært ute i over to uker uten svar. E-posten går alltid til deg selv – du leser den gjennom og videresender selv til arbeidsgiveren.
 
 ## Data og lisens
 Koden er MIT-lisensiert. Stillingsdataene kommer fra [Nav Arbeidsplassen (pam-stilling-feed)](https://navikt.github.io/pam-stilling-feed/) under Norsk lisens for offentlige data (NLOD), og yrkesklassifiseringen fra [SSB STYRK-08](https://www.ssb.no/klassifikasjoner/6).
