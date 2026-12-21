@@ -80,5 +80,27 @@ EPOST_TIL=din.epost@gmail.com
 
 For Gmail må `EPOST_PASSORD` være et app-passord fra Google (myaccount.google.com/apppasswords). Ved første kjøring med `--dager-tilbake` varsles det ikke – da er alle treff «nye».
 
+## Søknader (`soknad.py`)
+
+For hver relevante stilling i databasen kan du få en søknadse-post skrevet av Claude og sendt med Gmail. Nøklene i `.env`:
+
+```ini
+CLAUDE_API_KEY=sk-ant-…
+CLAUDE_MODEL=claude-sonnet-5-5        # valgfritt
+GMAIL_USER=din@gmail.com              # avsender (app-passord i GMAIL_APP_PASSWORD)
+SOKNAD_TIL=din@gmail.com              # mottaker – som standard deg selv
+```
+
+Skriv gjerne din bakgrunn (utdanning, erfaring) i `bakgrunn.txt`, så bruker Claude den i stedet for å etterlate plassholdere.
+
+```bash
+python soknad.py                  # én søknad, nyeste usendte stilling først
+python soknad.py --antall 3      # tre stk
+python soknad.py --uuid <id>     # én bestemt stilling
+python soknad.py --lagre-kun     # bare kladd, ingen e-post sendes
+```
+
+Kladdene havner i `soknader/` (datert fil per stilling), og hver søknad logges i en `soknader`-tabell i databasen så den ikke sendes på nytt. E-posten går alltid til deg selv – du leser den gjennom og videresender selv til arbeidsgiveren.
+
 ## Data og lisens
 Koden er MIT-lisensiert. Stillingsdataene kommer fra [Nav Arbeidsplassen (pam-stilling-feed)](https://navikt.github.io/pam-stilling-feed/) under Norsk lisens for offentlige data (NLOD), og yrkesklassifiseringen fra [SSB STYRK-08](https://www.ssb.no/klassifikasjoner/6).
